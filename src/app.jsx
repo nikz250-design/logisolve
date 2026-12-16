@@ -864,6 +864,8 @@ function reducer(state,action) {
     }
     case "TKT_DELETE":   return {...state,tickets:state.tickets.filter(t=>t.id!==action.id)};
     case "TKT_SOFT_DEL": return {...state,tickets:state.tickets.map(t=>t.id!==action.id?t:{...t,_deleted:true,_deletedAt:nowISO(),updatedAt:nowISO(),timeline:[...(t.timeline||[]),{ts:nowISO(),evento:"Eliminado",actor:"Operador"}]})};
+    case "TKT_ARCHIVE":  return {...state,tickets:state.tickets.map(t=>t.id!==action.id?t:{...t,_archived:true,updatedAt:nowISO(),timeline:[...(t.timeline||[]),{ts:nowISO(),evento:"Archivado",actor:"Operador"}]})};
+    case "TKT_UNARCHIVE":return {...state,tickets:state.tickets.map(t=>t.id!==action.id?t:{...t,_archived:false,updatedAt:nowISO()})};
     case "TKT_RESTORE":  return {...state,tickets:state.tickets.map(t=>t.id!==action.id?t:{...t,_deleted:false,_deletedAt:null,updatedAt:nowISO()})};
     case "TKT_COBRADO": return {...state,tickets:state.tickets.map(t=>t.id!==action.id?t:{...t,cobrado:true,status:"cobrado",timeline:[...(t.timeline||[]),{ts:nowISO(),evento:"Cobrado",actor:"Operador"}],history:[...(t.history||[]),mkEvent("cobrado")]})};
     case "TKT_TIMELINE": return {...state,tickets:state.tickets.map(t=>t.id!==action.id?t:{...t,timeline:[...(t.timeline||[]),{ts:nowISO(),evento:action.evento,actor:action.actor||"Operador"}]})};
@@ -11218,6 +11220,74 @@ function MAttachments({ticket, dispatch, toast}) {
   );
 }
 
+// ── SwipeRow — desliza izquierda para revelar acciones ───────────────────────
+function SwipeRow({onArchive, onDelete, children}) {
+  const [offset, setOffset] = React.useState(0);
+  const [revealed, setRevealed] = React.useState(false);
+  const startX = React.useRef(null);
+  const startY = React.useRef(null);
+  const dragging = React.useRef(false);
+  const OPEN = 130;
+  const THRESHOLD = 55;
+
+  const reset = () => { setOffset(0); setRevealed(false); };
+
+  const onTouchStart = e => {
+    startX.current = e.touches[0].clientX;
+    startY.current = e.touches[0].clientY;
+    dragging.current = false;
+  };
+  const onTouchMove = e => {
+    if (startX.current === null) return;
+    const dx = e.touches[0].clientX - startX.current;
+    const dy = Math.abs(e.touches[0].clientY - startY.current);
+    if (!dragging.current && dy > Math.abs(dx) + 5) { startX.current = null; return; }
+    if (Math.abs(dx) > 5) dragging.current = true;
+    if (!dragging.current) return;
+    const base = revealed ? -OPEN : 0;
+    setOffset(Math.max(-OPEN, Math.min(0, base + dx)));
+  };
+  const onTouchEnd = () => {
+    if (!dragging.current) return;
+    if (offset < -THRESHOLD) { setOffset(-OPEN); setRevealed(true); }
+    else { setOffset(0); setRevealed(false); }
+    startX.current = null; dragging.current = false;
+  };
+
+  return (
+    <div style={{position:"relative",overflow:"hidden",borderRadius:16,touchAction:"pan-y"}}>
+      {/* Acciones detrás (lado derecho) */}
+      <div style={{position:"absolute",right:0,top:0,bottom:0,display:"flex",alignItems:"stretch",width:OPEN}}>
+        <button onClick={()=>{reset();onArchive();}}
+          style={{flex:1,background:"#374151",border:"none",color:"#D1D5DB",
+            fontSize:11,fontWeight:700,cursor:"pointer",display:"flex",flexDirection:"column",
+            alignItems:"center",justifyContent:"center",gap:3}}>
+          <span style={{fontSize:18}}>📦</span>Archivar
+        </button>
+        <button onClick={()=>{reset();onDelete();}}
+          style={{flex:1,background:"#991B1B",border:"none",color:"#FCA5A5",
+            fontSize:11,fontWeight:700,cursor:"pointer",display:"flex",flexDirection:"column",
+            alignItems:"center",justifyContent:"center",gap:3}}>
+          <span style={{fontSize:18}}>🗑</span>Eliminar
+        </button>
+      </div>
+      {/* Contenido deslizable */}
+      <div
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onClick={revealed ? reset : undefined}
+        style={{
+          transform:`translateX(${offset}px)`,
+          transition: dragging.current ? "none" : "transform 220ms cubic-bezier(0.25,0.46,0.45,0.94)",
+          position:"relative",zIndex:1,
+        }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,initialEditId}) {
   const C = React.useContext(ThemeCtx);
   const {tickets,clients,units,suppliers} = state;
@@ -11227,6 +11297,7 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
   const [search,setSearch]   = useState("");
   const [expandId,setExpandId] = useState(null);
   const [editId,setEditId]   = useState(null);
+  const [showArchived,setShowArchived] = useState(false);
 
   const initialEditHandled = React.useRef(false);
   React.useEffect(()=>{
@@ -11253,7 +11324,7 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
   const allActive = useMemo(()=>sel_active(tickets),[tickets]);
 
   const filtered = useMemo(()=>{
-    let arr=allActive.filter(inRange);
+    let arr=allActive.filter(t=>showArchived ? t._archived : !t._archived).filter(inRange);
     if(search.trim()) {
       const lq=search.toLowerCase();
       arr=arr.filter(t=>t.titulo?.toLowerCase().includes(lq)||t.id?.toLowerCase().includes(lq)||
@@ -11261,7 +11332,7 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
     }
     const toS = (d="") => { const p=d.split("/"); return p.length===3?`${p[2]}/${p[1]}/${p[0]}`:d; };
     return [...arr].sort((a,b)=>toS(b.date).localeCompare(toS(a.date)));
-  },[allActive,inRange,search,clients]);
+  },[allActive,inRange,search,clients,showArchived]);
 
   // ── Group by date ─────────────────────────────────────────────────────────
   const grouped = useMemo(()=>{
@@ -11594,12 +11665,22 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
           </div>
         )}
 
-        <input value={search} onChange={e=>setSearch(e.target.value)}
-          placeholder="Buscar por título, ID, cliente..."
-          style={{width:"100%",background:C.bg1,backdropFilter:C.glass,WebkitBackdropFilter:C.glass,
-            border:`1px solid ${C.border}`,borderRadius:12,
-            padding:"12px 16px",color:A.t1,fontSize:16,outline:"none",marginBottom:14,
-            boxSizing:"border-box",fontFamily:"inherit"}}/>
+        <div style={{display:"flex",gap:8,marginBottom:14,alignItems:"center"}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)}
+            placeholder="Buscar por título, ID, cliente..."
+            style={{flex:1,background:C.bg1,backdropFilter:C.glass,WebkitBackdropFilter:C.glass,
+              border:`1px solid ${C.border}`,borderRadius:12,
+              padding:"12px 16px",color:A.t1,fontSize:16,outline:"none",
+              boxSizing:"border-box",fontFamily:"inherit"}}/>
+          <button onClick={()=>setShowArchived(v=>!v)}
+            title={showArchived?"Ver historial":"Ver archivados"}
+            style={{flexShrink:0,padding:"12px 14px",borderRadius:12,cursor:"pointer",fontSize:16,
+              background:showArchived?"rgba(99,102,241,0.18)":"rgba(255,255,255,0.05)",
+              border:`1px solid ${showArchived?"rgba(99,102,241,0.5)":C.border}`,
+              color:showArchived?"#A5B4FC":A.t3}}>
+            📦
+          </button>
+        </div>
 
         {/* Period summary */}
         {filtered.length>0&&(
@@ -11620,10 +11701,22 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
           </div>
         )}
 
+        {showArchived&&(
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+            background:"rgba(99,102,241,0.1)",border:"1px solid rgba(99,102,241,0.3)",
+            borderRadius:12,padding:"10px 14px",marginBottom:12}}>
+            <span style={{fontSize:12,color:"#A5B4FC",fontWeight:700}}>📦 Archivados</span>
+            <button onClick={()=>setShowArchived(false)}
+              style={{background:"transparent",border:"none",color:"#A5B4FC",fontSize:11,cursor:"pointer",fontWeight:600}}>
+              Ver historial →
+            </button>
+          </div>
+        )}
+
         {filtered.length===0&&(
           <div style={{textAlign:"center",padding:"48px 20px"}}>
             <div style={{fontSize:11,color:A.t3,letterSpacing:"0.14em",textTransform:"uppercase",marginBottom:8}}>
-              Sin resultados
+              {showArchived?"Sin archivados":"Sin resultados"}
             </div>
             <div style={{fontSize:13,color:A.t3}}>Ajusta el período o la búsqueda</div>
           </div>
@@ -11663,7 +11756,15 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                   const uNeta  = safeNumber(t.snap?.uNeta);
 
                   return (
-                    <div key={t.id} style={{
+                    <SwipeRow key={t.id}
+                      onArchive={()=>{
+                        if(t._archived){dispatch({type:"TKT_UNARCHIVE",id:t.id});toast("Restaurado","info");}
+                        else{dispatch({type:"TKT_ARCHIVE",id:t.id});toast("Archivado","info");}
+                        setExpandId(null);
+                      }}
+                      onDelete={()=>{dispatch({type:"TKT_SOFT_DEL",id:t.id});scheduleHardDelete(t.id);toast("Eliminado","info");setExpandId(null);}}
+                    >
+                    <div style={{
                       background:isCan?"rgba(239,68,68,0.06)":A.card,
                       borderRadius:A.r,overflow:"clip",
                       boxShadow:isCan
@@ -12321,6 +12422,7 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                         </div>
                       )}
                     </div>
+                    </SwipeRow>
                   );
                 })}
               </div>
