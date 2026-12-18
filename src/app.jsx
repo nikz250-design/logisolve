@@ -11220,67 +11220,94 @@ function MAttachments({ticket, dispatch, toast}) {
   );
 }
 
-// ── SwipeRow — desliza izquierda para revelar acciones ───────────────────────
+// ── SwipeRow — desliza izq→archivar / der→eliminar (auto al soltar) ──────────
 function SwipeRow({onArchive, onDelete, children}) {
-  const [offset, setOffset] = React.useState(0);
-  const [revealed, setRevealed] = React.useState(false);
-  const startX = React.useRef(null);
-  const startY = React.useRef(null);
-  const dragging = React.useRef(false);
-  const OPEN = 130;
-  const THRESHOLD = 55;
-
-  const reset = () => { setOffset(0); setRevealed(false); };
+  const [offset, setOffset]   = React.useState(0);
+  const [action, setAction]   = React.useState(null); // null | "archive" | "delete"
+  const startX  = React.useRef(null);
+  const startY  = React.useRef(null);
+  const isDrag  = React.useRef(false);
+  const TRIGGER = 72; // px mínimo para confirmar acción
+  const MAX     = 100;
 
   const onTouchStart = e => {
     startX.current = e.touches[0].clientX;
     startY.current = e.touches[0].clientY;
-    dragging.current = false;
+    isDrag.current = false;
   };
+
   const onTouchMove = e => {
     if (startX.current === null) return;
     const dx = e.touches[0].clientX - startX.current;
     const dy = Math.abs(e.touches[0].clientY - startY.current);
-    if (!dragging.current && dy > Math.abs(dx) + 5) { startX.current = null; return; }
-    if (Math.abs(dx) > 5) dragging.current = true;
-    if (!dragging.current) return;
-    const base = revealed ? -OPEN : 0;
-    setOffset(Math.max(-OPEN, Math.min(0, base + dx)));
-  };
-  const onTouchEnd = () => {
-    if (!dragging.current) return;
-    if (offset < -THRESHOLD) { setOffset(-OPEN); setRevealed(true); }
-    else { setOffset(0); setRevealed(false); }
-    startX.current = null; dragging.current = false;
+    if (!isDrag.current && dy > Math.abs(dx) + 6) { startX.current = null; return; }
+    if (Math.abs(dx) > 6) isDrag.current = true;
+    if (!isDrag.current) return;
+    const clamped = Math.max(-MAX, Math.min(MAX, dx));
+    setOffset(clamped);
+    if      (clamped < -TRIGGER) setAction("archive");
+    else if (clamped >  TRIGGER) setAction("delete");
+    else                          setAction(null);
   };
 
+  const onTouchEnd = () => {
+    if (!isDrag.current) { startX.current = null; return; }
+    const act = action;
+    setOffset(0);
+    setAction(null);
+    startX.current = null;
+    isDrag.current = false;
+    if      (act === "archive") onArchive();
+    else if (act === "delete")  onDelete();
+  };
+
+  // fondo dinámico según dirección
+  const bg = action === "archive"
+    ? "rgba(99,102,241,0.25)"
+    : action === "delete"
+    ? "rgba(153,27,27,0.35)"
+    : "transparent";
+
+  const hint = action === "archive"
+    ? { icon:"📦", label:"Archivar",  side:"right" }
+    : action === "delete"
+    ? { icon:"🗑",  label:"Eliminar", side:"left"  }
+    : null;
+
   return (
-    <div style={{position:"relative",overflow:"hidden",borderRadius:16,touchAction:"pan-y"}}>
-      {/* Acciones detrás (lado derecho) */}
-      <div style={{position:"absolute",right:0,top:0,bottom:0,display:"flex",alignItems:"stretch",width:OPEN}}>
-        <button onClick={()=>{reset();onArchive();}}
-          style={{flex:1,background:"#374151",border:"none",color:"#D1D5DB",
-            fontSize:11,fontWeight:700,cursor:"pointer",display:"flex",flexDirection:"column",
-            alignItems:"center",justifyContent:"center",gap:3}}>
-          <span style={{fontSize:18}}>📦</span>Archivar
-        </button>
-        <button onClick={()=>{reset();onDelete();}}
-          style={{flex:1,background:"#991B1B",border:"none",color:"#FCA5A5",
-            fontSize:11,fontWeight:700,cursor:"pointer",display:"flex",flexDirection:"column",
-            alignItems:"center",justifyContent:"center",gap:3}}>
-          <span style={{fontSize:18}}>🗑</span>Eliminar
-        </button>
+    <div style={{position:"relative",borderRadius:16,overflow:"hidden",touchAction:"pan-y"}}>
+      {/* Fondo de acción */}
+      <div style={{
+        position:"absolute",inset:0,borderRadius:16,
+        background:bg,
+        transition:"background 120ms",
+        display:"flex",alignItems:"center",
+        justifyContent: hint?.side==="right" ? "flex-end" : "flex-start",
+        padding:"0 20px",
+        pointerEvents:"none",
+      }}>
+        {hint&&(
+          <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:3,
+            opacity: Math.min(1,(Math.abs(offset)-30)/40),
+          }}>
+            <span style={{fontSize:22}}>{hint.icon}</span>
+            <span style={{fontSize:10,fontWeight:700,
+              color: action==="archive" ? "#A5B4FC" : "#FCA5A5",
+              letterSpacing:"0.06em"}}>
+              {hint.label}
+            </span>
+          </div>
+        )}
       </div>
-      {/* Contenido deslizable */}
+      {/* Tarjeta deslizable */}
       <div
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        onClick={revealed ? reset : undefined}
         style={{
           transform:`translateX(${offset}px)`,
-          transition: dragging.current ? "none" : "transform 220ms cubic-bezier(0.25,0.46,0.45,0.94)",
-          position:"relative",zIndex:1,
+          transition: isDrag.current ? "none" : "transform 260ms cubic-bezier(0.25,0.46,0.45,0.94)",
+          position:"relative", zIndex:1,
         }}>
         {children}
       </div>
