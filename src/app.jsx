@@ -11315,6 +11315,106 @@ function SwipeRow({onArchive, onDelete, children}) {
   );
 }
 
+function StatusDock({current, onSelect, onDismiss}) {
+  const C = React.useContext(ThemeCtx);
+  const statuses = PIPE_STATUS_ORD;
+  const [focusIdx, setFocusIdx] = React.useState(null);
+  const dockRef = React.useRef(null);
+
+  const getIdxFromX = (clientX) => {
+    const rect = dockRef.current?.getBoundingClientRect();
+    if(!rect) return null;
+    const x = clientX - rect.left;
+    const itemW = rect.width / statuses.length;
+    return Math.max(0, Math.min(statuses.length-1, Math.floor(x/itemW)));
+  };
+
+  const getScale = (i) => {
+    if(focusIdx===null) return 1;
+    const d = Math.abs(i - focusIdx);
+    return 1 + 1.9 * Math.exp(-d*d/0.55);
+  };
+
+  const handleTouchMove = (e) => {
+    e.preventDefault();
+    setFocusIdx(getIdxFromX(e.touches[0].clientX));
+  };
+  const handleTouchEnd = () => {
+    if(focusIdx!==null) onSelect(statuses[focusIdx]);
+    else onDismiss();
+    setFocusIdx(null);
+  };
+
+  const focusedStatus = focusIdx!==null ? statuses[focusIdx] : null;
+  const focusedMeta = focusedStatus ? (TICKET_META[focusedStatus]||{}) : null;
+
+  return (
+    <>
+      <div onClick={onDismiss} style={{position:"fixed",inset:0,zIndex:400,background:"rgba(7,9,9,0.55)",backdropFilter:"blur(5px)"}}/>
+      <div style={{position:"fixed",bottom:44,left:0,right:0,zIndex:401,
+        display:"flex",flexDirection:"column",alignItems:"center",gap:0,pointerEvents:"none"}}>
+        <div style={{
+          height:28,display:"flex",alignItems:"flex-end",justifyContent:"center",
+          marginBottom:6,transition:"opacity 180ms",
+          opacity:focusedMeta?1:0,
+        }}>
+          {focusedMeta&&(
+            <div style={{
+              background:"rgba(14,16,18,0.92)",border:`1px solid ${focusedMeta.dot||"#fff"}44`,
+              borderRadius:20,padding:"4px 14px",
+              fontSize:11,fontWeight:700,letterSpacing:"0.06em",
+              color:focusedMeta.dot||"#fff",
+              boxShadow:`0 2px 12px ${focusedMeta.dot||"#fff"}22`,
+            }}>{focusedMeta.label||focusedStatus}</div>
+          )}
+        </div>
+        <div ref={dockRef} style={{
+          display:"flex",alignItems:"flex-end",gap:8,
+          background:"rgba(14,16,18,0.88)",
+          border:"1px solid rgba(255,255,255,0.09)",
+          borderRadius:48,padding:"14px 20px 10px",
+          boxShadow:"0 12px 48px rgba(0,0,0,0.7),0 2px 8px rgba(0,0,0,0.5)",
+          touchAction:"none",pointerEvents:"all",
+          userSelect:"none",
+        }}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onMouseMove={e=>{setFocusIdx(getIdxFromX(e.clientX));}}
+          onMouseLeave={()=>setFocusIdx(null)}
+          onClick={e=>{const idx=getIdxFromX(e.clientX);if(idx!==null)onSelect(statuses[idx]);else onDismiss();}}
+        >
+          {statuses.map((s,i)=>{
+            const meta = TICKET_META[s]||{};
+            const scale = getScale(i);
+            const isCur = s===current;
+            return (
+              <div key={s} style={{
+                width:18,height:18,borderRadius:"50%",flexShrink:0,
+                background:meta.dot||"#8A9AA4",
+                transform:`scale(${scale.toFixed(3)})`,
+                transformOrigin:"bottom center",
+                transition: focusIdx===null
+                  ? "transform 320ms cubic-bezier(0.34,1.56,0.64,1)"
+                  : "transform 60ms linear",
+                outline: isCur ? "2px solid rgba(255,255,255,0.9)" : "none",
+                outlineOffset:isCur?2:0,
+                boxShadow: focusIdx===i
+                  ? `0 4px 16px ${meta.dot}88`
+                  : `0 1px 4px ${meta.dot}44`,
+              }}/>
+            );
+          })}
+        </div>
+        <div style={{
+          marginTop:10,fontSize:9,color:"rgba(255,255,255,0.3)",
+          letterSpacing:"0.1em",pointerEvents:"none",textTransform:"uppercase",
+          fontWeight:600,
+        }}>desliza para elegir estado</div>
+      </div>
+    </>
+  );
+}
+
 function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,initialEditId}) {
   const C = React.useContext(ThemeCtx);
   const {tickets,clients,units,suppliers} = state;
@@ -12463,57 +12563,12 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                           </div>
                         </div>
                       )}
-                      {/* Double-tap status picker */}
                       {statusPickerId===t.id&&(
-                        <div style={{
-                          position:"absolute",inset:0,zIndex:200,
-                          display:"flex",alignItems:"center",justifyContent:"center",
-                          background:"rgba(7,9,9,0.72)",backdropFilter:"blur(6px)",
-                          borderRadius:A.r,
-                        }}
-                          onClick={e=>{e.stopPropagation();setStatusPickerId(null);}}>
-                          <div style={{
-                            background:C.bg1,border:`1px solid ${C.borderHi}`,
-                            borderRadius:14,padding:"14px 12px",
-                            display:"flex",flexDirection:"column",gap:6,
-                            minWidth:200,maxWidth:"80vw",
-                            boxShadow:"0 8px 32px rgba(0,0,0,0.6)",
-                          }}
-                            onClick={e=>e.stopPropagation()}>
-                            <div style={{fontSize:9,color:A.t3,letterSpacing:"0.12em",
-                              textTransform:"uppercase",marginBottom:4,fontWeight:800,
-                              textAlign:"center"}}>
-                              Cambiar estado
-                            </div>
-                            <div style={{display:"flex",flexWrap:"wrap",gap:6,justifyContent:"center"}}>
-                              {PIPE_STATUS_ORD.map(s=>{
-                                const sm=TICKET_META[s]||{};
-                                const isActive=t.status===s;
-                                return(
-                                  <button key={s} onClick={()=>{
-                                    if(!isActive){
-                                      dispatch({type:"TKT_STATUS",id:t.id,to:s});
-                                      toast(`Estado: ${sm.label||s}`,"success");
-                                    }
-                                    setStatusPickerId(null);
-                                  }} style={{
-                                    display:"flex",alignItems:"center",gap:5,
-                                    padding:"6px 10px",borderRadius:20,border:"none",
-                                    cursor:isActive?"default":"pointer",
-                                    background:isActive?`${sm.dot||"#8A9AA4"}28`:"rgba(255,255,255,0.05)",
-                                    outline:isActive?`1.5px solid ${sm.dot||"#8A9AA4"}`:"1px solid rgba(255,255,255,0.08)",
-                                    color:isActive?(sm.dot||A.t1):A.t2,
-                                    fontSize:11,fontWeight:isActive?800:500,
-                                    transition:"all 120ms",
-                                  }}>
-                                    <span style={{width:7,height:7,borderRadius:"50%",background:sm.dot||"#8A9AA4",flexShrink:0}}/>
-                                    {sm.label||s}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
+                        <StatusDock
+                          current={t.status}
+                          onSelect={s=>{dispatch({type:"TKT_STATUS",id:t.id,to:s});toast(TICKET_META[s]?.label||s,"success");setStatusPickerId(null);}}
+                          onDismiss={()=>setStatusPickerId(null)}
+                        />
                       )}
                     </div>
                     </SwipeRow>
