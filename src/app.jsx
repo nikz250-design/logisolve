@@ -11221,22 +11221,26 @@ function MAttachments({ticket, dispatch, toast}) {
 }
 
 // ── SwipeRow — desliza izq→archivar / der→eliminar (auto al soltar) ──────────
+const _dockOpen = { current: false };
+
 function SwipeRow({onArchive, onDelete, children}) {
   const [offset, setOffset]   = React.useState(0);
   const [action, setAction]   = React.useState(null); // null | "archive" | "delete"
   const startX  = React.useRef(null);
   const startY  = React.useRef(null);
   const isDrag  = React.useRef(false);
-  const TRIGGER = 72; // px mínimo para confirmar acción
+  const TRIGGER = 72;
   const MAX     = 100;
 
   const onTouchStart = e => {
+    if(_dockOpen.current) return;
     startX.current = e.touches[0].clientX;
     startY.current = e.touches[0].clientY;
     isDrag.current = false;
   };
 
   const onTouchMove = e => {
+    if(_dockOpen.current) { startX.current=null; setOffset(0); setAction(null); return; }
     if (startX.current === null) return;
     const dx = e.touches[0].clientX - startX.current;
     const dy = Math.abs(e.touches[0].clientY - startY.current);
@@ -11251,6 +11255,7 @@ function SwipeRow({onArchive, onDelete, children}) {
   };
 
   const onTouchEnd = () => {
+    if(_dockOpen.current) { startX.current=null; setOffset(0); setAction(null); isDrag.current=false; return; }
     if (!isDrag.current) { startX.current = null; return; }
     const act = action;
     setOffset(0);
@@ -11316,102 +11321,149 @@ function SwipeRow({onArchive, onDelete, children}) {
 }
 
 function StatusDock({current, onSelect, onDismiss}) {
-  const C = React.useContext(ThemeCtx);
-  const statuses = PIPE_STATUS_ORD;
   const [focusIdx, setFocusIdx] = React.useState(null);
-  const dockRef = React.useRef(null);
+  const dockRef   = React.useRef(null);
+  const fiRef     = React.useRef(null); // mirror of focusIdx for use inside effect
 
-  const getIdxFromX = (clientX) => {
+  const abbr = {
+    recibido:"REC",validando:"VAL",sourcing:"SRC",cotizado:"COT",
+    autorizado:"AUT",comprado:"CMP",transito:"TRS",entregado:"ENT",
+    facturado:"FAC",cobrado:"COB",cerrado:"CER",cancelado:"CAN",
+  };
+
+  const idxFromX = (clientX) => {
     const rect = dockRef.current?.getBoundingClientRect();
     if(!rect) return null;
-    const x = clientX - rect.left;
-    const itemW = rect.width / statuses.length;
-    return Math.max(0, Math.min(statuses.length-1, Math.floor(x/itemW)));
+    if(clientX < rect.left-16 || clientX > rect.right+16) return null;
+    const x = Math.max(0, Math.min(rect.width-1, clientX - rect.left));
+    return Math.max(0, Math.min(PIPE_STATUS_ORD.length-1,
+      Math.floor(x/(rect.width/PIPE_STATUS_ORD.length))));
   };
+
+  React.useEffect(()=>{
+    _dockOpen.current = true;
+
+    const onMove = (e) => {
+      e.preventDefault();
+      const cx = e.touches ? e.touches[0].clientX : e.clientX;
+      const idx = idxFromX(cx);
+      fiRef.current = idx;
+      setFocusIdx(idx);
+    };
+    const onEnd = () => {
+      const fi = fiRef.current;
+      fiRef.current = null;
+      setFocusIdx(null);
+      if(fi !== null) onSelect(PIPE_STATUS_ORD[fi]);
+      else onDismiss();
+    };
+
+    document.addEventListener('touchmove', onMove, {passive:false});
+    document.addEventListener('touchend',  onEnd,  {passive:false});
+    return () => {
+      _dockOpen.current = false;
+      document.removeEventListener('touchmove', onMove);
+      document.removeEventListener('touchend',  onEnd);
+    };
+  }, []); // onSelect/onDismiss captured at mount — stable per instance
 
   const getScale = (i) => {
     if(focusIdx===null) return 1;
-    const d = Math.abs(i - focusIdx);
-    return 1 + 1.9 * Math.exp(-d*d/0.55);
+    const d = Math.abs(i-focusIdx);
+    return 1 + 2.1*Math.exp(-d*d/0.48);
   };
 
-  const handleTouchMove = (e) => {
-    e.preventDefault();
-    setFocusIdx(getIdxFromX(e.touches[0].clientX));
-  };
-  const handleTouchEnd = () => {
-    if(focusIdx!==null) onSelect(statuses[focusIdx]);
-    else onDismiss();
-    setFocusIdx(null);
-  };
-
-  const focusedStatus = focusIdx!==null ? statuses[focusIdx] : null;
-  const focusedMeta = focusedStatus ? (TICKET_META[focusedStatus]||{}) : null;
+  const focused     = focusIdx!==null ? PIPE_STATUS_ORD[focusIdx] : null;
+  const focusedMeta = focused ? (TICKET_META[focused]||{}) : null;
 
   return (
-    <>
-      <div onClick={onDismiss} style={{position:"fixed",inset:0,zIndex:400,background:"rgba(7,9,9,0.55)",backdropFilter:"blur(5px)"}}/>
-      <div style={{position:"fixed",bottom:44,left:0,right:0,zIndex:401,
-        display:"flex",flexDirection:"column",alignItems:"center",gap:0,pointerEvents:"none"}}>
-        <div style={{
-          height:28,display:"flex",alignItems:"flex-end",justifyContent:"center",
-          marginBottom:6,transition:"opacity 180ms",
-          opacity:focusedMeta?1:0,
-        }}>
+    <div style={{position:"fixed",inset:0,zIndex:500,touchAction:"none"}}
+      onClick={onDismiss}>
+      {/* backdrop */}
+      <div style={{position:"absolute",inset:0,
+        background:"rgba(7,9,9,0.68)",backdropFilter:"blur(10px)"}}/>
+
+      {/* dock stack */}
+      <div style={{
+        position:"absolute",bottom:48,left:0,right:0,
+        display:"flex",flexDirection:"column",alignItems:"center",gap:10,
+        pointerEvents:"none",
+      }}>
+        {/* floating label */}
+        <div style={{height:34,display:"flex",alignItems:"center",
+          opacity:focusedMeta?1:0,transition:"opacity 100ms"}}>
           {focusedMeta&&(
             <div style={{
-              background:"rgba(14,16,18,0.92)",border:`1px solid ${focusedMeta.dot||"#fff"}44`,
-              borderRadius:20,padding:"4px 14px",
-              fontSize:11,fontWeight:700,letterSpacing:"0.06em",
-              color:focusedMeta.dot||"#fff",
-              boxShadow:`0 2px 12px ${focusedMeta.dot||"#fff"}22`,
-            }}>{focusedMeta.label||focusedStatus}</div>
+              background:"rgba(10,12,14,0.97)",
+              border:`1.5px solid ${focusedMeta.dot}55`,
+              borderRadius:24,padding:"6px 20px",
+              fontSize:13,fontWeight:800,letterSpacing:"0.06em",
+              color:focusedMeta.dot,
+              boxShadow:`0 4px 24px ${focusedMeta.dot}44`,
+            }}>{focusedMeta.label}</div>
           )}
         </div>
-        <div ref={dockRef} style={{
-          display:"flex",alignItems:"flex-end",gap:8,
-          background:"rgba(14,16,18,0.88)",
-          border:"1px solid rgba(255,255,255,0.09)",
-          borderRadius:48,padding:"14px 20px 10px",
-          boxShadow:"0 12px 48px rgba(0,0,0,0.7),0 2px 8px rgba(0,0,0,0.5)",
-          touchAction:"none",pointerEvents:"all",
-          userSelect:"none",
-        }}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onMouseMove={e=>{setFocusIdx(getIdxFromX(e.clientX));}}
-          onMouseLeave={()=>setFocusIdx(null)}
-          onClick={e=>{const idx=getIdxFromX(e.clientX);if(idx!==null)onSelect(statuses[idx]);else onDismiss();}}
+
+        {/* pill dock */}
+        <div ref={dockRef}
+          style={{
+            display:"flex",alignItems:"flex-end",gap:9,
+            background:"rgba(10,12,14,0.94)",
+            border:"1px solid rgba(255,255,255,0.1)",
+            borderRadius:56,padding:"16px 20px 12px",
+            boxShadow:"0 24px 64px rgba(0,0,0,0.85),0 4px 16px rgba(0,0,0,0.6)",
+            pointerEvents:"all",
+          }}
+          onMouseMove={e=>{const idx=idxFromX(e.clientX);fiRef.current=idx;setFocusIdx(idx);}}
+          onMouseLeave={()=>{fiRef.current=null;setFocusIdx(null);}}
+          onClick={e=>{
+            e.stopPropagation();
+            const rect=e.currentTarget.getBoundingClientRect();
+            const x=e.clientX-rect.left;
+            const idx=Math.max(0,Math.min(PIPE_STATUS_ORD.length-1,
+              Math.floor(x/(rect.width/PIPE_STATUS_ORD.length))));
+            onSelect(PIPE_STATUS_ORD[idx]);
+          }}
         >
-          {statuses.map((s,i)=>{
+          {PIPE_STATUS_ORD.map((s,i)=>{
             const meta = TICKET_META[s]||{};
-            const scale = getScale(i);
-            const isCur = s===current;
+            const sc   = getScale(i);
+            const isCur= s===current;
             return (
               <div key={s} style={{
-                width:18,height:18,borderRadius:"50%",flexShrink:0,
+                width:22,height:22,borderRadius:"50%",flexShrink:0,
                 background:meta.dot||"#8A9AA4",
-                transform:`scale(${scale.toFixed(3)})`,
+                transform:`scale(${sc.toFixed(3)})`,
                 transformOrigin:"bottom center",
                 transition: focusIdx===null
-                  ? "transform 320ms cubic-bezier(0.34,1.56,0.64,1)"
-                  : "transform 60ms linear",
-                outline: isCur ? "2px solid rgba(255,255,255,0.9)" : "none",
-                outlineOffset:isCur?2:0,
+                  ? "transform 300ms cubic-bezier(0.34,1.56,0.64,1)"
+                  : "transform 45ms linear",
+                outline: isCur?"2.5px solid rgba(255,255,255,0.88)":"none",
+                outlineOffset:2,
                 boxShadow: focusIdx===i
-                  ? `0 4px 16px ${meta.dot}88`
-                  : `0 1px 4px ${meta.dot}44`,
-              }}/>
+                  ? `0 8px 28px ${meta.dot}99`
+                  : `0 1px 4px ${meta.dot}55`,
+                display:"flex",alignItems:"center",justifyContent:"center",
+              }}>
+                <span style={{
+                  fontSize:`${(5.5/sc).toFixed(1)}px`,
+                  fontWeight:900,color:"rgba(0,0,0,0.6)",
+                  letterSpacing:"-0.03em",lineHeight:1,
+                  pointerEvents:"none",userSelect:"none",
+                }}>
+                  {abbr[s]||s.slice(0,3).toUpperCase()}
+                </span>
+              </div>
             );
           })}
         </div>
-        <div style={{
-          marginTop:10,fontSize:9,color:"rgba(255,255,255,0.3)",
-          letterSpacing:"0.1em",pointerEvents:"none",textTransform:"uppercase",
-          fontWeight:600,
-        }}>desliza para elegir estado</div>
+
+        <div style={{fontSize:9,color:"rgba(255,255,255,0.2)",
+          letterSpacing:"0.1em",fontWeight:600,textTransform:"uppercase"}}>
+          mantén presionado · desliza · suelta
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -11426,7 +11478,11 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
   const [editId,setEditId]   = useState(null);
   const [showArchived,setShowArchived] = useState(false);
   const [statusPickerId,setStatusPickerId] = useState(null);
-  const lastTapRef = React.useRef({});
+  const lastTapRef  = React.useRef({});    // double-click on desktop
+  const lpTimerRef  = React.useRef(null);  // long-press timer
+  const lpStartRef  = React.useRef(null);  // {x,y} of touch start
+  const lpTicketRef = React.useRef(null);  // ticket id being long-pressed
+  const lpFiredRef  = React.useRef(false); // prevent click after long-press
 
   const initialEditHandled = React.useRef(false);
   React.useEffect(()=>{
@@ -11902,20 +11958,43 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                         :A.shadow,
                       opacity:isCan?0.85:1,
                     }}>
-                      {/* Tap to expand, double-tap to open status picker */}
-                      <div onClick={()=>{
-                        if(isEdit) return;
-                        const now=Date.now();
-                        const last=lastTapRef.current[t.id]||0;
-                        if(now-last<320){
-                          lastTapRef.current[t.id]=0;
-                          setStatusPickerId(id=>id===t.id?null:t.id);
-                          setExpandId(null);
-                        } else {
-                          lastTapRef.current[t.id]=now;
-                          setExpandId(isExp?null:t.id);
-                        }
-                      }}
+                      {/* Tap=expand  |  Long-press(mobile) or double-click(desktop) = status picker */}
+                      <div
+                        onTouchStart={e=>{
+                          if(isEdit) return;
+                          const {clientX:x,clientY:y}=e.touches[0];
+                          lpStartRef.current={x,y};
+                          lpTicketRef.current=t.id;
+                          if(lpTimerRef.current) clearTimeout(lpTimerRef.current);
+                          lpTimerRef.current=setTimeout(()=>{
+                            if(lpTicketRef.current===t.id){
+                              lpFiredRef.current=true;
+                              setStatusPickerId(t.id);
+                              setExpandId(null);
+                            }
+                          },480);
+                        }}
+                        onTouchMove={e=>{
+                          if(!lpStartRef.current) return;
+                          const dx=Math.abs(e.touches[0].clientX-lpStartRef.current.x);
+                          const dy=Math.abs(e.touches[0].clientY-lpStartRef.current.y);
+                          if(dx>12||dy>12){clearTimeout(lpTimerRef.current);}
+                        }}
+                        onTouchEnd={()=>clearTimeout(lpTimerRef.current)}
+                        onClick={()=>{
+                          if(isEdit) return;
+                          if(lpFiredRef.current){lpFiredRef.current=false;return;}
+                          const now=Date.now();
+                          const last=lastTapRef.current[t.id]||0;
+                          if(now-last<320){
+                            lastTapRef.current[t.id]=0;
+                            setStatusPickerId(id=>id===t.id?null:t.id);
+                            setExpandId(null);
+                          } else {
+                            lastTapRef.current[t.id]=now;
+                            setExpandId(isExp?null:t.id);
+                          }
+                        }}
                         style={{padding:"14px 16px",cursor:"pointer"}}>
                         <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
                           <div style={{display:"flex",gap:5,alignItems:"center",flexWrap:"nowrap"}}>
