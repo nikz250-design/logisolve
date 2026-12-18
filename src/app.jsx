@@ -11325,6 +11325,8 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
   const [expandId,setExpandId] = useState(null);
   const [editId,setEditId]   = useState(null);
   const [showArchived,setShowArchived] = useState(false);
+  const [statusPickerId,setStatusPickerId] = useState(null);
+  const lastTapRef = React.useRef({});
 
   const initialEditHandled = React.useRef(false);
   React.useEffect(()=>{
@@ -11792,6 +11794,7 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                       onDelete={()=>{dispatch({type:"TKT_SOFT_DEL",id:t.id});scheduleHardDelete(t.id);toast("Eliminado","info");setExpandId(null);}}
                     >
                     <div style={{
+                      position:"relative",
                       background:isCan?"rgba(239,68,68,0.06)":A.card,
                       borderRadius:A.r,overflow:"clip",
                       boxShadow:isCan
@@ -11799,8 +11802,20 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                         :A.shadow,
                       opacity:isCan?0.85:1,
                     }}>
-                      {/* Tap to expand */}
-                      <div onClick={()=>{if(!isEdit) setExpandId(isExp?null:t.id);}}
+                      {/* Tap to expand, double-tap to open status picker */}
+                      <div onClick={()=>{
+                        if(isEdit) return;
+                        const now=Date.now();
+                        const last=lastTapRef.current[t.id]||0;
+                        if(now-last<320){
+                          lastTapRef.current[t.id]=0;
+                          setStatusPickerId(id=>id===t.id?null:t.id);
+                          setExpandId(null);
+                        } else {
+                          lastTapRef.current[t.id]=now;
+                          setExpandId(isExp?null:t.id);
+                        }
+                      }}
                         style={{padding:"14px 16px",cursor:"pointer"}}>
                         <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
                           <div style={{display:"flex",gap:5,alignItems:"center",flexWrap:"nowrap"}}>
@@ -12445,6 +12460,58 @@ function MHistorial({state,dispatch,toast,scheduleHardDelete,cancelHardDelete,in
                               padding:"13px 16px",borderRadius:12,background:"transparent",
                               border:`1px solid ${C.border}`,color:A.t3,fontSize:13,cursor:"pointer",
                             }}>Cancelar</button>
+                          </div>
+                        </div>
+                      )}
+                      {/* Double-tap status picker */}
+                      {statusPickerId===t.id&&(
+                        <div style={{
+                          position:"absolute",inset:0,zIndex:200,
+                          display:"flex",alignItems:"center",justifyContent:"center",
+                          background:"rgba(7,9,9,0.72)",backdropFilter:"blur(6px)",
+                          borderRadius:A.r,
+                        }}
+                          onClick={e=>{e.stopPropagation();setStatusPickerId(null);}}>
+                          <div style={{
+                            background:C.bg1,border:`1px solid ${C.borderHi}`,
+                            borderRadius:14,padding:"14px 12px",
+                            display:"flex",flexDirection:"column",gap:6,
+                            minWidth:200,maxWidth:"80vw",
+                            boxShadow:"0 8px 32px rgba(0,0,0,0.6)",
+                          }}
+                            onClick={e=>e.stopPropagation()}>
+                            <div style={{fontSize:9,color:A.t3,letterSpacing:"0.12em",
+                              textTransform:"uppercase",marginBottom:4,fontWeight:800,
+                              textAlign:"center"}}>
+                              Cambiar estado
+                            </div>
+                            <div style={{display:"flex",flexWrap:"wrap",gap:6,justifyContent:"center"}}>
+                              {PIPE_STATUS_ORD.map(s=>{
+                                const sm=TICKET_META[s]||{};
+                                const isActive=t.status===s;
+                                return(
+                                  <button key={s} onClick={()=>{
+                                    if(!isActive){
+                                      dispatch({type:"TKT_STATUS",id:t.id,to:s});
+                                      toast(`Estado: ${sm.label||s}`,"success");
+                                    }
+                                    setStatusPickerId(null);
+                                  }} style={{
+                                    display:"flex",alignItems:"center",gap:5,
+                                    padding:"6px 10px",borderRadius:20,border:"none",
+                                    cursor:isActive?"default":"pointer",
+                                    background:isActive?`${sm.dot||"#8A9AA4"}28`:"rgba(255,255,255,0.05)",
+                                    outline:isActive?`1.5px solid ${sm.dot||"#8A9AA4"}`:"1px solid rgba(255,255,255,0.08)",
+                                    color:isActive?(sm.dot||A.t1):A.t2,
+                                    fontSize:11,fontWeight:isActive?800:500,
+                                    transition:"all 120ms",
+                                  }}>
+                                    <span style={{width:7,height:7,borderRadius:"50%",background:sm.dot||"#8A9AA4",flexShrink:0}}/>
+                                    {sm.label||s}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
                       )}
